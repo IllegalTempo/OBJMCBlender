@@ -113,6 +113,7 @@ def export_clips(context, active_only=False):
 def export_resources(context):
     scene = source_scene(context)
     settings = scene.objmc
+    color_modes = (settings.color_red, settings.color_green, settings.color_blue)
     core.validate_resource(settings.namespace, settings.item_path)
     if not settings.output_directory.strip():
         raise ValueError('Choose a resource-pack folder containing pack.mcmeta.')
@@ -160,7 +161,8 @@ def export_resources(context):
                     model, encoded = cubed_encoder.encode(
                         paths, export_texture, duration=duration, easing=int(settings.easing),
                         autoplay=settings.autoplay, flipuv=settings.flipuv, noshadow=settings.noshadow,
-                        hand_scales=(settings.right_scale, settings.left_scale), head_scale=settings.head_scale)
+                        hand_scales=(settings.right_scale, settings.left_scale), head_scale=settings.head_scale,
+                        color_modes=color_modes)
                     encoded.save(texture_path)
                 else:
                     encoder.convert(paths, export_texture, model_path, texture_path, duration=duration,
@@ -192,8 +194,10 @@ def export_resources(context):
                 core.write_json(assets / 'models/item' / (settings.item_path+suffix+'.json'), variant)
         model.setdefault('display', {})['head'] = {key: list(getattr(settings, 'head_'+key))
                                                   for key in ('rotation', 'translation', 'scale')}
+        tint_default = cubed_encoder.neutral_tint(color_modes) if settings.minecraft_target == '26.3' else 0
         definition = core.context_item_definition(settings.namespace, settings.item_path,
-                    settings.minecraft_target, settings.project_type, settings.hide_third_person)
+                    settings.minecraft_target, settings.project_type, settings.hide_third_person,
+                    tint_default=tint_default)
         core.write_json(assets / 'items' / (settings.item_path+'.json'), definition)
         core.write_json(model_path, model)
     try:

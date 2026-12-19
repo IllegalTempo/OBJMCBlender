@@ -23,7 +23,8 @@ def source_layer(context, scene):
 
 def is_mesh_source(obj):
     """Objects that supply geometry directly or through a collection instance."""
-    return obj.type == 'MESH' or (obj.instance_type == 'COLLECTION' and obj.instance_collection is not None)
+    return not obj.get('objmc_preview_owned') and (
+        obj.type == 'MESH' or (obj.instance_type == 'COLLECTION' and obj.instance_collection is not None))
 
 
 def selected_meshes(scene, layer=None):
@@ -35,10 +36,10 @@ def selected_meshes(scene, layer=None):
     return sorted(objects, key=lambda obj: obj.name)
 
 
-def snapshot(context, scene, objects):
+def snapshot(context, scene, objects, *, layer=None):
     """Return world-space geometry/UVs with stable face order; free evaluated meshes."""
     result = []
-    with context.temp_override(scene=scene, view_layer=source_layer(context, scene)):
+    with context.temp_override(scene=scene, view_layer=layer or source_layer(context, scene)):
         context.view_layer.update()
         depsgraph = context.evaluated_depsgraph_get()
         jobs = []

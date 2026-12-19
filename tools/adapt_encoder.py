@@ -41,6 +41,6 @@ def convert(objs, texture, model_path, texture_path, *, duration=1, easing=1,
     visibility = 7
     objmc([str(p) for p in objs], [texture], [str(model_path), str(texture_path)],
           1.0, (0, 0, 0), duration, easing, 0,
-          ["pitch", "yaw", "roll"], 1, autoplay, flipuv, noshadow, False, None)
+          ["time", "time", "time"], 1, autoplay, flipuv, noshadow, False, None)
 '''
 (root / 'objmc_blender/encoder.py').write_text(header + core + footer, encoding='utf-8')

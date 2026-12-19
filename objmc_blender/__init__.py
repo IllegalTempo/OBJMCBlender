@@ -2,14 +2,15 @@
 import traceback
 
 import bpy
-from bpy.props import CollectionProperty, BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import CollectionProperty, BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, IntVectorProperty, PointerProperty, StringProperty
 
-from . import exporter, preview
+from . import core, exporter, preview
+from .cubed_encoder import COLOR_MODES, DEFAULT_COLOR_MODES
 from .mesh import source_scene
 
 bl_info = {
     'name': 'OBJMC Blender', 'author': 'OBJMCBLENDER contributors; objmc by Godlander',
-    'version': (0, 4, 2), 'blender': (5, 1, 0),
+    'version': (0, 5, 2), 'blender': (5, 1, 0),
     'location': '3D View > Sidebar > OBJMC', 'category': 'Import-Export',
     'description': 'Export Minecraft resource packs with first-person and armor stand head previews',
 }
@@ -25,6 +26,7 @@ def _clip_action_changed(clip, context):
 
 def _project_type_changed(settings, context):
     if settings.project_type == 'THIRD_PERSON':
+        preview.remove_first_person(settings.id_data)
         # Apply third-person defaults once; preserve saved or explicitly edited values.
         if not settings.is_property_set('head_translation'):
             settings.head_translation = (0, -42, 0)
@@ -65,8 +67,9 @@ class OBJMCSettings(bpy.types.PropertyGroup):
         ('FIRST_PERSON', 'First Person', 'Held-item project with Minecraft hands'),
         ('THIRD_PERSON', 'Third Person', 'Armor stand head display and full Minecraft model')],
         default='FIRST_PERSON', update=_project_type_changed)
-    hide_third_person: BoolProperty(name='Hide in Third Person', default=False,
-        description='Hide third-person held and head views in Minecraft; keep inventory and ground display')
+    # Retained for compatibility with saved projects; perspective hiding is automatic.
+    hide_third_person: BoolProperty(name='Hide in Third Person', default=True,
+        description='Legacy setting; project type now determines hidden views')
     head_rotation: FloatVectorProperty(name='Rotation (Degrees)', size=3, default=(0,0,0), min=-360, max=360, update=preview.update_preview)
     head_translation: FloatVectorProperty(name='Translation (Pixels)', size=3, default=(0,0,0), min=-80, max=80, update=preview.update_preview)
     head_scale: FloatVectorProperty(name='Scale', size=3, default=(1,1,1), min=0.001, max=4, update=preview.update_preview)
@@ -75,7 +78,14 @@ class OBJMCSettings(bpy.types.PropertyGroup):
     minecraft_target: EnumProperty(name='Minecraft Target', items=[('26.3', 'obj-cubed / Java 26.3', 'Pinned obj-cubed 26.3v4 encoding and shaders'), ('1.21.11', 'Java 1.21.11 (Legacy)', 'Original objmc model format')], default='26.3', update=preview.update_preview)
     namespace: StringProperty(name='Namespace', default='objmc')
     item_path: StringProperty(name='Item Path', default='my_item')
-    base_item: StringProperty(name='Base Item', default='stick', description='Vanilla item used by the generated give command')
+    base_item: StringProperty(name='Base Item', default=core.DEFAULT_BASE_ITEM,
+                              description='Minecraft item ID used by Copy Give Command')
+    color_red: EnumProperty(name='Red Channel', items=COLOR_MODES, default='TIME')
+    color_green: EnumProperty(name='Green Channel', items=COLOR_MODES, default='TIME')
+    color_blue: EnumProperty(name='Blue Channel', items=COLOR_MODES, default='TIME')
+    command_color: IntVectorProperty(name='Give Command RGB', size=3, min=0, max=255,
+                                     default=(255, 255, 255),
+                                     description='Red, green and blue bytes in custom model data color 0')
     auto_textures: BoolProperty(name='Auto Combine Textures', default=True, description='Build a temporary atlas from selected materials and remap export UVs without editing meshes')
     texture: PointerProperty(name='Texture Atlas', type=bpy.types.Image, update=preview.update_preview)
     geometry_scale: FloatProperty(name='Blocks per Unit', default=1.0, min=0.0001, max=1000,
@@ -113,7 +123,7 @@ class OBJMC_OT_new_project(bpy.types.Operator):
     project_type: EnumProperty(items=[('FIRST_PERSON', 'First Person', ''), ('THIRD_PERSON', 'Third Person', '')])
 
     def execute(self, context):
-        if context.scene.objmc_source:
+        if context.scene.objmc_source or preview.first_person_camera(context.scene) is not None:
             preview.close_preview(context)
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
@@ -321,6 +331,11 @@ class OBJMC_OT_close_preview(bpy.types.Operator):
     bl_idname = 'objmc.close_preview'
     bl_label = 'Back to Model'
 
+    @classmethod
+    def poll(cls, context):
+        scene = context.scene
+        return bool(scene and (scene.objmc_source or preview.first_person_camera(scene) is not None))
+
     def execute(self, context):
         preview.close_preview(context)
         return {'FINISHED'}
@@ -331,10 +346,21 @@ class OBJMC_OT_copy_command(bpy.types.Operator):
     bl_label = 'Copy Give Command'
 
     def execute(self, context):
-        from .core import give_command
         settings = source_scene(context).objmc
+        item_path = settings.item_path
+        autoplay = settings.autoplay
+        if settings.use_clips and 0 <= settings.active_clip < len(settings.clips):
+            clip = settings.clips[settings.active_clip]
+            item_path += '/' + clip.name
+            autoplay = clip.autoplay
+        color = None
+        modes = (settings.color_red, settings.color_green, settings.color_blue)
+        if settings.minecraft_target == '26.3' and modes != DEFAULT_COLOR_MODES:
+            red, green, blue = settings.command_color
+            color = (red << 16) | (green << 8) | blue
         try:
-            context.window_manager.clipboard = give_command(settings.namespace, settings.item_path + ('/'+settings.clips[settings.active_clip].name if settings.use_clips and 0 <= settings.active_clip < len(settings.clips) else ''), settings.base_item)
+            context.window_manager.clipboard = core.give_command(
+                settings.namespace, item_path, base_item=settings.base_item, autoplay=autoplay, color=color)
         except ValueError as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
@@ -357,7 +383,7 @@ class OBJMC_PT_main(bpy.types.Panel):
         layout.label(text='Selected meshes → Minecraft Java', icon='EXPORT')
         layout.prop(settings, 'project_type')
         if settings.project_type == 'FIRST_PERSON':
-            layout.prop(settings, 'hide_third_person')
+            layout.label(text='Third-person rendering is hidden.', icon='HIDE_ON')
         else:
             layout.label(text='First-person rendering is hidden.', icon='HIDE_ON')
         layout.prop(settings, 'auto_textures')
@@ -434,6 +460,35 @@ class OBJMC_PT_animation(bpy.types.Panel):
         layout.prop(settings, 'noshadow')
 
 
+class OBJMC_PT_color_control(bpy.types.Panel):
+    bl_label = 'OBJ-Cubed Color Control'
+    bl_idname = 'OBJMC_PT_color_control'
+    bl_parent_id = 'OBJMC_PT_main'
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'OBJMC'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return source_scene(context).objmc.minecraft_target == '26.3'
+
+    def draw(self, context):
+        layout = self.layout
+        settings = source_scene(context).objmc
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        for channel in ('color_red', 'color_green', 'color_blue'):
+            layout.prop(settings, channel)
+        if not settings.use_clips:
+            layout.prop(settings, 'autoplay', text='Autoplay')
+        elif 0 <= settings.active_clip < len(settings.clips):
+            layout.prop(settings.clips[settings.active_clip], 'autoplay', text='Clip Autoplay')
+        modes = (settings.color_red, settings.color_green, settings.color_blue)
+        if modes != DEFAULT_COLOR_MODES:
+            layout.prop(settings, 'command_color')
+
+
 class OBJMC_PT_preview(bpy.types.Panel):
     bl_label = 'First-Person Holding Screen'
     bl_idname = 'OBJMC_PT_preview'
@@ -451,7 +506,10 @@ class OBJMC_PT_preview(bpy.types.Panel):
         settings = source_scene(context).objmc
         layout.operator('objmc.import_hands', icon='IMPORT')
         layout.operator('objmc.preview', icon='VIEW_CAMERA')
-        if context.scene.objmc_source:
+        if context.scene.objmc_source or preview.first_person_camera(context.scene) is not None:
+            playing = context.screen.is_animation_playing
+            layout.operator('screen.animation_play', text='Pause' if playing else 'Play Animation',
+                            icon='PAUSE' if playing else 'PLAY')
             layout.operator('objmc.close_preview', icon='LOOP_BACK')
         layout.prop(settings, 'hand', expand=True)
         layout.prop(settings, 'fov')
@@ -459,7 +517,6 @@ class OBJMC_PT_preview(bpy.types.Panel):
         for prop in ('rotation', 'translation', 'scale'):
             layout.prop(settings, hand+'_'+prop)
         layout.label(text='Approximate idle pose; verify in Minecraft.', icon='INFO')
-        layout.label(text='Refresh after changing mesh or texture.')
 
 
 class OBJMC_PT_third_person(bpy.types.Panel):
@@ -491,7 +548,8 @@ class OBJMC_PT_third_person(bpy.types.Panel):
 
 
 CLASSES = (OBJMCClip, OBJMCSettings, OBJMC_OT_new_project, OBJMC_UL_clips, OBJMC_OT_add_clip, OBJMC_OT_remove_clip, OBJMC_OT_export_clip, OBJMC_OT_install_shaders, OBJMC_OT_import_hands, OBJMC_OT_import_model, OBJMC_OT_export, OBJMC_OT_preview, OBJMC_OT_close_preview,
-           OBJMC_OT_copy_command, OBJMC_PT_main, OBJMC_PT_animation, OBJMC_PT_preview, OBJMC_PT_third_person)
+           OBJMC_OT_copy_command, OBJMC_PT_main, OBJMC_PT_animation, OBJMC_PT_color_control,
+           OBJMC_PT_preview, OBJMC_PT_third_person)
 
 
 def register():
@@ -509,6 +567,8 @@ def unregister():
         if scene.objmc_source:
             preview.return_windows_to_source(bpy.context, scene)
             preview._destroy(scene)
+        else:
+            preview.remove_first_person(scene)
     del bpy.types.Scene.objmc_source
     del bpy.types.Scene.objmc
     for cls in reversed(CLASSES):

@@ -15,6 +15,11 @@ spec.loader.exec_module(cubed)
 
 
 class CubedEncodingTests(unittest.TestCase):
+    def test_neutral_tint_preserves_direct_channels(self):
+        self.assertEqual(cubed.neutral_tint(('DIRECT', 'DIRECT', 'DIRECT')), 0xFFFFFF)
+        self.assertEqual(cubed.neutral_tint(('HURT', 'DIRECT', 'OVERLAY')), 0x00FF00)
+        self.assertEqual(cubed.neutral_tint(cubed.DEFAULT_COLOR_MODES), 0)
+
     def test_geometry_animation_roundtrips_and_triangle_padding_is_degenerate(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = []
@@ -24,10 +29,18 @@ class CubedEncodingTests(unittest.TestCase):
                 paths.append(path)
             texture = cubed.Image.new('RGBA', (8,8), (100,120,140,255))
             model, out = cubed.encode(paths, texture, duration=20)
+            _, tinted = cubed.encode(paths, texture, color_modes=('DIRECT', 'DIRECT', 'DIRECT'))
+            _, mixed = cubed.encode(paths, texture, autoplay=False,
+                                    color_modes=('HURT', 'SCALE', 'OVERLAY'))
         w, h = out.size
         self.assertEqual(w, 16)
         self.assertEqual(out.getpixel((0,0)), (12,34,56,255))
         self.assertEqual(out.getpixel((3,0)), (0,0,2,1))
+        self.assertEqual(out.getpixel((6,0))[1], 73)
+        self.assertEqual(tinted.getpixel((6,0)), (60, 0, 2, 255))
+        self.assertEqual(mixed.getpixel((6,0)), (61, 19, 2, 255))
+        self.assertEqual(out.getpixel((4,0))[3] & 64, 64)
+        self.assertEqual(mixed.getpixel((4,0))[3] & 64, 0)
         self.assertEqual(out.getpixel((7,0))[1], 4)
         vph = out.getpixel((5,0))[0]*256+out.getpixel((5,0))[1]
         vth = out.getpixel((5,0))[2]*256+out.getpixel((7,0))[2]

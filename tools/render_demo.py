@@ -53,10 +53,11 @@ for obj in parts:
     obj.select_set(True)
 pack = exporter.export_resources(bpy.context)
 print('SAMPLE_PACK', pack)
-preview_scene = preview.create_preview(bpy.context)
-preview_scene.render.resolution_x = 960
-preview_scene.render.resolution_y = 540
-preview_scene.render.filepath = str(ROOT / 'dist/first_person_preview.png')
+preview.create_preview(bpy.context)
 bpy.ops.wm.save_as_mainfile(filepath=str(ROOT / 'dist/OBJMC_Demo.blend'))
+scene.camera = preview.first_person_camera(scene)
+scene.render.resolution_x = 960
+scene.render.resolution_y = 540
+scene.render.filepath = str(ROOT / 'dist/first_person_preview.png')
 bpy.ops.render.render(write_still=True)
-print('PREVIEW_RENDER', preview_scene.render.filepath)
+print('PREVIEW_RENDER', scene.render.filepath)

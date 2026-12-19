@@ -15,24 +15,32 @@ def validate_resource(namespace, name):
         raise ValueError('Item path must be lowercase, with no empty, . or .. segments.')
 
 
+DEFAULT_BASE_ITEM = 'minecraft:stick'
+
+
+def custom_model_data_tint(default=0):
+    return {'type': 'minecraft:custom_model_data', 'index': 0, 'default': default}
+
+
 def item_definition(namespace, name):
     validate_resource(namespace, name)
     return {'model': {'type': 'minecraft:model', 'model': f'{namespace}:item/{name}',
-                      'tints': [{'type': 'minecraft:constant', 'value': 0}]}}
+                      'tints': [custom_model_data_tint()]}}
 
 
-def context_item_definition(namespace, name, target, project_type, hide_third_person=False):
+def context_item_definition(namespace, name, target, project_type, hide_third_person=False, *, tint_default=0):
     """Hide display contexts without degenerating the shader carrier geometry."""
     validate_resource(namespace, name)
     resource = f'{namespace}:item/{name}'
-    tint = 16777215 if target == '26.3' else 0
+
     def model(suffix=''):
         return {'type': 'minecraft:model', 'model': resource+suffix,
-                'tints': [{'type': 'minecraft:constant', 'value': tint}]}
+                'tints': [custom_model_data_tint(tint_default)]}
+
     hidden = set()
     if project_type == 'THIRD_PERSON':
         hidden.update(('firstperson_righthand', 'firstperson_lefthand'))
-    elif hide_third_person:
+    elif project_type == 'FIRST_PERSON':
         hidden.update(('thirdperson_righthand', 'thirdperson_lefthand', 'head'))
     cases = []
     if hidden:
@@ -59,10 +67,20 @@ def pack_metadata(pack_format, description):
                      'max_format': pack_format, 'description': description}}
 
 
-def give_command(namespace, name, base_item):
+def give_command(namespace, name, *, base_item=DEFAULT_BASE_ITEM, autoplay=True, color=None):
     validate_resource(namespace, name)
-    validate_resource('minecraft', base_item)
-    return f'/give @s minecraft:{base_item}[minecraft:item_model="{namespace}:{name}"]'
+    base_item = base_item.strip()
+    item_namespace, separator, item_path = base_item.partition(':')
+    if not separator:
+        item_namespace, item_path = 'minecraft', item_namespace
+    try:
+        validate_resource(item_namespace, item_path)
+    except ValueError as error:
+        raise ValueError('Base Item must be a valid Minecraft item ID.') from error
+    if color is None:
+        color = 0 if autoplay else 0x800000
+    return (f'/give @s {item_namespace}:{item_path}[minecraft:item_model="{namespace}:{name}",'
+            f'minecraft:custom_model_data={{colors:[{color}]}}]')
 
 
 def write_json(path, value):

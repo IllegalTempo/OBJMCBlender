@@ -11,8 +11,27 @@ from . import encoder
 from .pixels import Image
 
 
+COLOR_MODES = (
+    ('DIRECT', 'Direct Tint', 'Multiply this texture color channel by the input byte'),
+    ('TIME', 'Animation Time', 'Use this byte for animation timing'),
+    ('SCALE', 'Model Scale', 'Use this byte for model scale'),
+    ('OVERLAY', 'Overlay Hue', 'Use this byte for the overlay hue'),
+    ('HURT', 'Hurt Flash', 'Apply a red hurt tint when this byte is nonzero'),
+)
+DEFAULT_COLOR_MODES = ('TIME', 'TIME', 'TIME')
+_COLOR_MODE_CODES = {mode[0]: code for code, mode in enumerate(COLOR_MODES)}
+
+
+def neutral_tint(color_modes):
+    """Use full intensity for direct channels and zero for control channels."""
+    return int.from_bytes(bytes(255 if mode == 'DIRECT' else 0 for mode in color_modes), 'big')
+
+
 def encode(objs, texture, *, duration=1, easing=1, autoplay=True, flipuv=False,
-           noshadow=False, hand_scales=((1, 1, 1), (1, 1, 1)), head_scale=(1, 1, 1)):
+           noshadow=False, hand_scales=((1, 1, 1), (1, 1, 1)), head_scale=(1, 1, 1),
+           color_modes=DEFAULT_COLOR_MODES):
+    red, green, blue = (_COLOR_MODE_CODES[mode] for mode in color_modes)
+    color_behavior = (red << 6) | (green << 3) | blue
     positions, uvs, vertices = [], [], []
     pm, um = {}, {}
     source_w, th = texture.size
@@ -59,7 +78,8 @@ def encode(objs, texture, *, duration=1, easing=1, autoplay=True, flipuv=False,
     put(3, 0, *u24(nframes), 1)
     put(4, 0, *u24(duration), 128 | (64 if autoplay else 0) | (easing << 4))
     put(5, 0, vph >> 8, vph & 255, vth >> 8)
-    put(6, 0, (128 if noshadow else 0) | 32 | 28, 0, 2)
+    put(6, 0, (128 if noshadow else 0) | 32 | 28 | (color_behavior >> 8),
+        color_behavior & 255, 2)
     put(7, 0, th & 255, nv & 255, vth & 255)
     # Identity GUI transform, encoded at q16 across opaque RGB bytes.
     for start, values, low, high in [(8, (1,1,1), 0,4), (10,(0,0,0),-128,128),

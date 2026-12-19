@@ -41,4 +41,4 @@ q16 GUI identity, explicit v3 hand/ground markers and repeated-last-vertex
 triangle padding. Blender coordinates are already block-centre-relative, so
 unlike Blockbench's floor-origin export, no additional Y -0.5 is baked.
 No Blockbench runtime or Node installation is needed. Slot model variants and
-a white-tint display-context item definition are written by exporter.py.
+a display-context item definition with custom model data tint are written by exporter.py.

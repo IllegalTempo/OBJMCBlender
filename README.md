@@ -9,7 +9,7 @@ Includes first-person held-item and third-person armor stand head previews.
 
 1. In Blender, open **Edit → Preferences → Get Extensions**.
 2. Open the menu at the upper right and choose **Install from Disk**.
-3. Choose [`objmc_blender-0.4.2.zip`](dist/objmc_blender-0.4.2.zip), then enable **OBJMC Blender** if necessary.
+3. Choose [`objmc_blender-0.5.2.zip`](dist/objmc_blender-0.5.2.zip), then enable **OBJMC Blender** if necessary.
 4. In the 3D View, press **N** and open the **OBJMC** tab.
 
 No separate Python, Pillow, network access, or objmc installation is needed.
@@ -22,9 +22,8 @@ in the current blend file, preserving your existing scenes and unsaved work.
 Use Blender's scene selector to return to another project. Existing files default
 to First Person; change **OBJMC > Project Type** to use an existing scene in either mode.
 
-- **First Person** keeps the hands importer and holding screen. Enable
-  **Hide in Third Person** to hide both third-person hand contexts and the head
-  context in Minecraft.
+- **First Person** keeps the hands importer and holding screen. Both third-person
+  hand contexts and the head context are automatically empty in Minecraft.
 - **Third Person** replaces the hands panel with **Third-person Armor Stand Display**.
   **Import Minecraft Model** loads a standard 64x64 skin PNG as a full Steve/Alex
   player with six editable parts, a shared **Minecraft Player Rig**, and optional
@@ -108,8 +107,8 @@ The default backend is **obj-cubed 26.3v4**, pinned to commit
 
 The extra model variants carry explicit display contexts: 26.3 uses the same
 projection for first-person and world rendering, so shaders cannot infer hands
-reliably from projection alone. Item definitions use white constant tint for
-obj-cubed; old objmc zero-tint definitions must not be reused.
+reliably from projection alone. Re-export your item models and update the
+resource pack shaders to read the custom model data tint for animation timing.
 
 Re-export replaces these named resources transactionally. Export itself does
 not change shaders or metadata; the separate shader installer does. Conversion
@@ -135,28 +134,22 @@ omits the old objmc X/Z flip and fixed 45-degree turn. It represents a stationar
 fully equipped item. Match FOV and hand settings when comparing screenshots;
 Minecraft lighting, movement and shader effects can still differ.
 
-The first-person preview displays all meshes in the active source view layer,
-regardless of selection. Imported hands and sleeves are included with their skin
-materials. No plain block hand is generated. Click
-**Open / Refresh First-Person Preview** after changing your objects. Source
-selection is preserved; Export Resources still exports only selected meshes and selected collection instances.
-
-The preview preserves your overlay visibility when entering preview, so direct
-scene switching does not hide edit-mode vertices.
-
-Click **Open / Refresh First-Person Preview**. A separate
-scene shows only the item and ground reference through a perspective camera.
+Click **Open / Refresh First-Person Preview** to add a viewport camera to your
+current scene. It shows the objects already visible in the viewport, including
+any imported hands and their materials. Your scene camera stays available for rendering.
 Use **Right / Left** to edit that hand's rotation (degrees), translation (Minecraft
 model pixels, 16 per block), and scale. Both hands' settings are exported as
 `firstperson_righthand` and `firstperson_lefthand` display transforms. Minecraft
 mirrors X translation and Y/Z rotation for the left hand.
+The viewport camera uses the average hand scale to set its distance when the
+axis scales differ.
 
 FOV is a preview control; it is not exported. Click
 **Back to Model** to close the preview and restore the previous viewport settings.
-Refresh after changing the source mesh, current animation frame or atlas image.
+Use **Play Animation** or scrub the timeline while the first-person preview is
+open. The camera shows the scene's live animation and mesh edits.
 Back to Model also restores the viewport's original viewing angle, position and zoom.
-Original meshes are not moved or edited. Export while in preview still uses the
-selected meshes and collection instances from the source scene and view layer.
+Export while in preview still uses the selected meshes and collection instances.
 
 This is an **approximate static idle-pose preview**, not Minecraft's renderer.
 Verify placement in the game. It does not simulate view bobbing, swinging,
@@ -172,7 +165,38 @@ Build/remesh/animated topology modifiers usually do not.
 
 **Duration from Scene FPS** converts the frame span to Minecraft's 20 ticks per
 second; disable it to enter a duration manually. **Loop Animation** enables shader
-autoplay. Turning it off holds the first frame. Animated textures and texture
+autoplay. With **Loop Animation** off, the copied command holds the first frame.
+
+**Base Item** defaults to `minecraft:stick` for both project types. Enter another
+item ID to use it in **Copy Give Command**. With the default color controls,
+the command sets the first color in `minecraft:custom_model_data.colors` to
+match **Loop Animation** for the scene or the selected clip.
+Item models use tint index 0. With no supplied color, Direct Tint channels
+default to 255 to preserve the original texture, and control channels default
+to 0. Change the command color to control animation timing.
+For example, this gives the model a five-tick looping offset.
+
+```mcfunction
+/give @s minecraft:stick[minecraft:item_model="demo:sword",minecraft:custom_model_data={colors:[5]}]
+```
+
+Use `8388608 + tick` to hold the animation at a specific tick. On the 26.3
+target, use offsets below `32768` for looping because higher values in the
+autoplay range trigger one-shot playback.
+
+For Java 26.3 exports, open **OBJ-Cubed Color Control** in the OBJMC sidebar
+to assign Direct Tint, Animation Time, Model Scale, Overlay Hue, or Hurt Flash
+to each RGB channel. The scene settings apply to every exported clip.
+**Autoplay** mirrors **Loop Animation** in the Animation & Encoding panel.
+In clip mode, **Clip Autoplay** edits the selected clip's playback setting.
+**Animation Time** on all three channels keeps the 24-bit playback controls
+described above, and **Copy Give Command** encodes the autoplay choice in the
+item color. With any other combination, the exported model stores the autoplay
+choice and **Give Command RGB** sets the
+three bytes that **Copy Give Command** writes to custom model data color 0.
+For a regular RGB tint, select **Direct Tint** for all three channels.
+
+Animated textures and texture
 baking are not implemented in this version. Scene frame and selection are
 preserved after success and failure. Maximum sampled frame count is 4096.
 

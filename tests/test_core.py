@@ -12,6 +12,39 @@ spec.loader.exec_module(core)
 
 
 class PackTests(unittest.TestCase):
+    def test_project_visibility_and_item_command_after_armor_revert(self):
+        for target in ('26.3', '1.21.11'):
+            for project in ('FIRST_PERSON', 'THIRD_PERSON'):
+                for old_toggle in (False, True):
+                    with self.subTest(target=target, project=project, old_toggle=old_toggle):
+                        selector = core.context_item_definition(
+                            'demo', 'sword', target, project, old_toggle)['model']
+                        def resolve(context):
+                            return next((case['model'] for case in selector['cases']
+                                         if context in case['when']), selector['fallback'])
+                        for context in ('firstperson_righthand', 'firstperson_lefthand'):
+                            self.assertEqual(resolve(context)['type'] == 'minecraft:empty',
+                                             project == 'THIRD_PERSON')
+                        for context in ('thirdperson_righthand', 'thirdperson_lefthand', 'head'):
+                            self.assertEqual(resolve(context)['type'] == 'minecraft:empty',
+                                             project == 'FIRST_PERSON')
+                        for context in ('gui', 'ground', 'fixed', 'on_shelf'):
+                            self.assertEqual(resolve(context)['type'], 'minecraft:model')
+                            self.assertEqual(resolve(context)['tints'],
+                                             [{'type': 'minecraft:custom_model_data',
+                                              'index': 0, 'default': 0}])
+
+    def test_give_command_uses_default_and_custom_base_items(self):
+        self.assertEqual(core.give_command('demo', 'sword'),
+                         '/give @s minecraft:stick[minecraft:item_model="demo:sword",'
+                         'minecraft:custom_model_data={colors:[0]}]')
+        self.assertEqual(core.give_command('demo', 'player/idle', base_item='blaze_rod', autoplay=False),
+                         '/give @s minecraft:blaze_rod[minecraft:item_model="demo:player/idle",'
+                         'minecraft:custom_model_data={colors:[8388608]}]')
+        self.assertEqual(core.give_command('demo', 'sword', autoplay=False, color=0xFF8040),
+                         '/give @s minecraft:stick[minecraft:item_model="demo:sword",'
+                         'minecraft:custom_model_data={colors:[16744512]}]')
+
     def test_resource_paths_reject_escape_and_invalid_names(self):
         for namespace, name in [('A', 'thing'), ('demo', '../bad'), ('demo', '/bad'),
                                 ('demo', 'a//b'), ('demo', 'a\\b'), ('demo', 'a.b/..')]:
@@ -19,10 +52,22 @@ class PackTests(unittest.TestCase):
                 core.validate_resource(namespace, name)
         core.validate_resource('demo_pack', 'weapons/sword')
 
-    def test_item_uses_explicit_zero_tint_and_namespaced_model(self):
+    def test_item_uses_custom_model_data_tint_and_namespaced_model(self):
         result = core.item_definition('demo', 'sword')
         self.assertEqual(result['model']['model'], 'demo:item/sword')
-        self.assertEqual(result['model']['tints'], [{'type': 'minecraft:constant', 'value': 0}])
+        self.assertEqual(result['model']['tints'], [{'type': 'minecraft:custom_model_data',
+                                              'index': 0, 'default': 0}])
+
+    def test_item_uses_fixed_tint_fallback_in_every_visible_context(self):
+        for target in ('26.3', '1.21.11'):
+            selector = core.context_item_definition(
+                'demo', 'sword', target, 'FIRST_PERSON')['model']
+            models = [selector['fallback'], *(case['model'] for case in selector['cases'])]
+            for model in models:
+                if model['type'] == 'minecraft:model':
+                    self.assertEqual(model['tints'],
+                                     [{'type': 'minecraft:custom_model_data',
+                                      'index': 0, 'default': 0}])
 
     def test_resource_build_failure_preserves_existing_pack(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -90,7 +135,7 @@ class PackTests(unittest.TestCase):
 
     def test_metadata_and_command_target_selected_resource(self):
         self.assertEqual(core.pack_metadata(75, 'Test')['pack']['min_format'], 75)
-        self.assertIn('minecraft:item_model="demo:sword"', core.give_command('demo', 'sword', 'stick'))
+        self.assertIn('minecraft:item_model="demo:sword"', core.give_command('demo', 'sword'))
 
 
 if __name__ == '__main__':

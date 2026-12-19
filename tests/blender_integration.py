@@ -168,13 +168,11 @@ class IntegrationTests(unittest.TestCase):
             instance = bpy.data.objects.new('Preview linked model', None)
             instance.instance_type, instance.instance_collection = 'COLLECTION', collection
             self.scene.collection.objects.link(instance)
+            material = collection.objects[0].active_material
             scene = preview.create_preview(bpy.context)
             try:
-                items = [o for o in scene.objects if o.get('objmc_role') == 'item']
-                self.assertEqual(len(items), 2)
-                linked = next(o for o in items if 'Shared mesh' in o.name)
-                self.assertTrue(any(n.type == 'TEX_IMAGE' for n in linked.active_material.node_tree.nodes))
-                self.assertIsNot(linked.active_material, collection.objects[0].active_material)
+                self.assertEqual(set(scene.objects), {self.obj, instance, preview.first_person_camera(scene)})
+                self.assertEqual(collection.objects[0].active_material, material)
             finally:
                 preview.close_preview(bpy.context)
             self.assertIsNotNone(collection.library)
@@ -378,10 +376,11 @@ class IntegrationTests(unittest.TestCase):
     def test_new_project_leaves_preview_and_restores_original_view(self):
         region = next(a.spaces.active.region_3d for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
         original_perspective = region.view_perspective
-        scene = preview.create_preview(bpy.context)
-        name = scene.name
+        preview.create_preview(bpy.context)
+        name = preview.first_person_camera(self.scene).name
         self.assertEqual(bpy.ops.objmc.new_project(project_type='THIRD_PERSON'), {'FINISHED'})
-        self.assertNotIn(name, bpy.data.scenes)
+        self.assertIn(self.scene.name, bpy.data.scenes)
+        self.assertNotIn(name, bpy.data.objects)
         self.assertFalse(preview._view_states)
         self.assertEqual(region.view_perspective, original_perspective)
 
@@ -404,8 +403,13 @@ class IntegrationTests(unittest.TestCase):
                     for slot in first:
                         self.assertEqual(route(slot)['type'] == 'minecraft:empty', mode == 'THIRD_PERSON')
                     for slot in third:
-                        self.assertEqual(route(slot)['type'] == 'minecraft:empty', mode == 'FIRST_PERSON' and hide)
+                        self.assertEqual(route(slot)['type'] == 'minecraft:empty', mode == 'FIRST_PERSON')
                     self.assertEqual(route('gui')['type'], 'minecraft:model')
+                    for slot in (*first, *third, 'gui', 'ground', 'fixed', 'on_shelf'):
+                        if route(slot)['type'] == 'minecraft:model':
+                            self.assertEqual(route(slot)['tints'],
+                                             [{'type': 'minecraft:custom_model_data',
+                                              'index': 0, 'default': 0}])
                     model = json.loads((root / 'assets/demo/models/item/weapons/test.json').read_text())
                     self.assertNotIn(0, model['display']['firstperson_righthand']['scale'])
 
@@ -419,6 +423,8 @@ class IntegrationTests(unittest.TestCase):
             root = self.pack_root(tmp)
             self.settings.output_directory = tmp
             exporter.export_resources(bpy.context)
+            self.assertFalse((root / 'assets/demo/equipment').exists())
+            self.assertFalse((root / 'assets/demo/textures/entity/equipment').exists())
             model = json.loads((root / 'assets/demo/models/item/weapons/test__objcubed_head.json').read_text())
             self.assertEqual(model['display']['head'], {'rotation': [10,20,30], 'translation': [1,2,3], 'scale': [1,1,2]})
             # Blender loads pixels bottom-up; encoded row 1 supplies head context 4.
@@ -520,7 +526,27 @@ class IntegrationTests(unittest.TestCase):
                 self.assertAlmostEqual(uv.x, (44 if arm['objmc_hand'] == 'RIGHT' else 36) / 64)
                 self.assertAlmostEqual(uv.y, 1 - (32 if arm['objmc_hand'] == 'RIGHT' else 64) / 64)
 
-    def test_first_person_preview_shows_imported_skin_hands_only(self):
+    def test_first_person_preview_follows_timeline(self):
+        self.scene.frame_start, self.scene.frame_end = 3, 21
+        self.scene.render.fps = 30
+        self.obj.keyframe_insert(data_path='location', frame=3)
+        self.obj.location.x = 2
+        self.obj.keyframe_insert(data_path='location', frame=21)
+        self.scene.frame_set(3)
+        scene = preview.create_preview(bpy.context)
+        try:
+            self.assertEqual((scene.frame_current, scene.frame_start, scene.frame_end), (3, 3, 21))
+            self.assertEqual(scene.render.fps, 30)
+            start = self.obj.matrix_world.translation.x
+            scene.frame_set(21)
+            self.assertEqual(self.scene.frame_current, 21)
+            self.assertAlmostEqual(self.obj.matrix_world.translation.x, start + 2)
+            scene.frame_set(3)
+            self.assertAlmostEqual(self.obj.matrix_world.translation.x, start)
+        finally:
+            preview.close_preview(bpy.context)
+
+    def test_first_person_preview_keeps_imported_skin_hands(self):
         from objmc_blender import hands
         skin = bpy.data.images.new('Skin reference', width=64, height=64)
         arms = hands.import_hands(bpy.context, skin)
@@ -528,13 +554,8 @@ class IntegrationTests(unittest.TestCase):
             obj.select_set(True)
         scene = preview.create_preview(bpy.context)
         try:
-            self.assertFalse(any(o.get('objmc_role') == 'arm' for o in scene.objects))
-            items = [o for o in scene.objects if o.get('objmc_role') == 'item']
-            self.assertEqual(len(items), 3)
-            textured = [o for o in items if any(n.type == 'TEX_IMAGE' and n.image == skin
-                        for n in o.active_material.node_tree.nodes)]
-            self.assertEqual(len(textured), 2)
-            self.assertTrue(all(o.data.materials[0] != arms.objects[0].active_material for o in textured))
+            self.assertEqual(set(scene.objects), {self.obj, preview.first_person_camera(scene), *arms.objects})
+            self.assertEqual(sum(o.active_material is not None for o in arms.objects), 2)
         finally:
             preview.close_preview(bpy.context)
 
@@ -543,12 +564,9 @@ class IntegrationTests(unittest.TestCase):
         second = bpy.context.object
         second.select_set(False)
         self.obj.select_set(False)
-        preview.create_preview(bpy.context)
-        items = [o for o in bpy.context.scene.objects if o.get('objmc_role') == 'item']
-        self.assertEqual(len(items), 2)
-        self.assertEqual(items[0].matrix_world, items[1].matrix_world)
-        preview.create_preview(bpy.context)
-        self.assertEqual(len([o for o in bpy.context.scene.objects if o.get('objmc_role') == 'item']), 2)
+        for _ in range(2):
+            scene = preview.create_preview(bpy.context)
+            self.assertEqual(set(scene.objects), {self.obj, second, preview.first_person_camera(scene)})
         preview.close_preview(bpy.context)
         self.assertFalse(second.select_get())
         self.assertFalse(self.obj.select_get())
@@ -556,10 +574,19 @@ class IntegrationTests(unittest.TestCase):
     def test_objcubed_26_3_export_and_shader_install(self):
         from objmc_blender import core
         self.settings.minecraft_target = '26.3'
+        self.settings.color_red = 'HURT'
+        self.settings.color_green = 'DIRECT'
+        self.settings.color_blue = 'OVERLAY'
         with tempfile.TemporaryDirectory() as tmp:
             root = self.pack_root(tmp)
             self.settings.output_directory = tmp
             exporter.export_resources(bpy.context)
+            definition = json.loads((root / 'assets/demo/items/weapons/test.json').read_text())
+            selection = definition['model']
+            variants = [selection['fallback'], *(case['model'] for case in selection['cases'])]
+            for variant in variants:
+                if variant['type'] == 'minecraft:model':
+                    self.assertEqual(variant['tints'][0]['default'], 0x00FF00)
             model = json.loads((root / 'assets/demo/models/item/weapons/test.json').read_text())
             self.assertEqual(len(model['elements']), 12)
             self.assertEqual(model['elements'][0]['from'], [8,8,8])
@@ -572,6 +599,9 @@ class IntegrationTests(unittest.TestCase):
             image = bpy.data.images.load(str(root / 'assets/demo/textures/item/weapons/test.png'), check_existing=False)
             start = (image.size[1]-1)*image.size[0]*4
             self.assertEqual(tuple(round(v*255) for v in image.pixels[start:start+4]), (12,34,56,255))
+            color_header = start + 6*4
+            self.assertEqual(tuple(round(v*255) for v in image.pixels[color_header:color_header+4]),
+                             (61, 3, 2, 255))
             bpy.data.images.remove(image)
             core.install_item_shaders_26_3(root)
             metadata = json.loads((root / 'pack.mcmeta').read_text())
@@ -752,31 +782,57 @@ class IntegrationTests(unittest.TestCase):
                 exporter.export_resources(bpy.context)
         self.assertEqual(self.scene.frame_current, 12)
 
-    def test_preview_is_separate_and_updates_both_hands(self):
+    def test_preview_uses_local_camera_and_updates_both_hands(self):
+        from mathutils import Vector
+
         original = self.obj.matrix_world.copy()
+        camera = bpy.data.objects.new('Scene camera', bpy.data.cameras.new('Scene camera'))
+        self.scene.collection.objects.link(camera)
+        self.scene.camera = camera
+        scenes = len(bpy.data.scenes)
+        collections = len(bpy.data.collections)
+        meshes = len(bpy.data.meshes)
         areas = [(a, a.spaces.active.overlay.show_overlays,
                   a.spaces.active.shading.type,
-                  a.spaces.active.region_3d.view_perspective)
+                  a.spaces.active.region_3d.view_perspective,
+                  a.spaces.active.use_local_camera, a.spaces.active.camera)
                  for a in bpy.context.screen.areas if a.type == 'VIEW_3D']
         scene = preview.create_preview(bpy.context)
-        self.assertIs(scene.objmc_source, self.scene)
-        self.assertIs(bpy.context.window.scene, scene)
-        held = next(obj for obj in scene.objects if obj.get('objmc_role') == 'item')
-        right = held.matrix_world.copy()
+        self.assertEqual(scene, self.scene)
+        self.assertEqual(len(bpy.data.scenes), scenes)
+        self.assertEqual(bpy.context.window.scene, scene)
+        self.assertEqual(scene.camera, camera)
+        preview_camera = preview.first_person_camera(scene)
+        self.assertEqual(set(scene.objects), {self.obj, camera, preview_camera})
+        self.assertEqual(len(bpy.data.collections), collections)
+        self.assertEqual(len(bpy.data.meshes), meshes)
+        for area, *_ in areas:
+            space = area.spaces.active
+            self.assertEqual(space.region_3d.view_perspective, 'CAMERA')
+            self.assertTrue(space.use_local_camera)
+            self.assertEqual(space.camera, preview_camera)
+        right = preview_camera.matrix_world.copy()
         self.settings.hand = 'LEFT'
         self.settings.left_translation = (2, 3, 4)
-        preview.update_preview(self.settings, bpy.context)
-        self.assertNotEqual(right, held.matrix_world)
+        self.settings.left_scale = (2, 2, 2)
+        self.settings.geometry_scale = 0.25
+        self.assertNotEqual(right, preview_camera.matrix_world)
+        point = Vector((0.1, -0.2, 0.3))
+        expected = preview.hand_matrix(self.settings) @ point
+        actual = preview_camera.matrix_world.inverted() @ point
+        self.assertLess((actual * 0.5 - expected).length, 1e-6)
         self.assertEqual(self.obj.matrix_world, original)
-        preview_name = scene.name
         preview.close_preview(bpy.context)
-        self.assertIs(bpy.context.window.scene, self.scene)
-        self.assertEqual(len(self.scene.objects), 1)
-        self.assertNotIn(preview_name, bpy.data.scenes)
-        for area, overlays, shading, perspective in areas:
+        self.assertEqual(bpy.context.window.scene, self.scene)
+        self.assertEqual(set(self.scene.objects), {self.obj, camera})
+        self.assertEqual(self.scene.camera, camera)
+        self.assertIsNone(preview.first_person_camera(scene))
+        for area, overlays, shading, perspective, local, viewport_camera in areas:
             self.assertEqual(area.spaces.active.overlay.show_overlays, overlays)
             self.assertEqual(area.spaces.active.shading.type, shading)
             self.assertEqual(area.spaces.active.region_3d.view_perspective, perspective)
+            self.assertEqual(area.spaces.active.use_local_camera, local)
+            self.assertEqual(area.spaces.active.camera, viewport_camera)
 
     def test_preview_restores_original_view_after_navigation_and_refresh(self):
         from mathutils import Quaternion
@@ -801,23 +857,23 @@ class IntegrationTests(unittest.TestCase):
             self.assertAlmostEqual(region.view_distance, distance)
             self.assertEqual(region.view_perspective, 'ORTHO')
 
-    def test_preview_keeps_editing_overlays_when_scene_is_switched_directly(self):
+    def test_preview_keeps_editing_overlays_when_leaving_camera_view(self):
         spaces = [a.spaces.active for a in bpy.context.screen.areas if a.type == 'VIEW_3D']
         self.assertTrue(spaces, 'Regression requires a real 3D viewport')
         for space in spaces:
             space.overlay.show_overlays = True
             space.show_gizmo = True
-        preview_scene = preview.create_preview(bpy.context)
+        preview.create_preview(bpy.context)
         try:
-            bpy.context.window.scene = self.scene
+            for space in spaces:
+                space.region_3d.view_perspective = 'PERSP'
             bpy.ops.object.mode_set(mode='EDIT')
             for space in spaces:
-                self.assertTrue(space.overlay.show_overlays, 'Preview hid vertex dots after direct scene switch')
+                self.assertTrue(space.overlay.show_overlays)
                 self.assertTrue(space.show_gizmo)
         finally:
             if self.obj.mode != 'OBJECT':
                 bpy.ops.object.mode_set(mode='OBJECT')
-            bpy.context.window.scene = preview_scene
             preview.close_preview(bpy.context)
 
     def test_encoder_exact_header_and_nonsquare_texture(self):
@@ -838,10 +894,19 @@ class IntegrationTests(unittest.TestCase):
 
     def test_preview_cleanup_preserves_linked_original_and_user_objects(self):
         original_name = self.obj.name
-        scene = preview.create_preview(bpy.context)
-        scene.collection.objects.link(self.obj)
+        collection = bpy.data.collections.new('Old First-Person Preview')
+        collection['objmc_first_person'] = True
+        self.scene.collection.children.link(collection)
+        old_camera = bpy.data.objects.new('Old camera', bpy.data.cameras.new('Old camera'))
+        old_camera['objmc_role'] = 'camera'
+        old_camera['objmc_preview_owned'] = True
+        collection.objects.link(old_camera)
+        collection.objects.link(self.obj)
         foreign = bpy.data.objects.new('User object', None)
-        scene.collection.objects.link(foreign)
+        collection.objects.link(foreign)
+        preview.create_preview(bpy.context)
+        self.assertNotIn('Old First-Person Preview', bpy.data.collections)
+        self.assertNotIn('Old camera', bpy.data.objects)
         preview.close_preview(bpy.context)
         self.assertIn(original_name, bpy.data.objects)
         self.assertIn(original_name, self.scene.objects)

@@ -79,9 +79,9 @@ if (marker == ivec4(12,34,56,78) || marker == ivec4(12,34,56,79)) {
         //colorbehavior
         overlayColor = vec4(1);
         if (colorbehavior == 219) { //animation frames 0-8388607
-            tcolor = (int(Color.r*255)*65536)%32768 + int(Color.g*255)*256 + int(Color.b*255);
-            //interpolation disabled past 8388608, suso's idea to define starting tick with color
-            autoplay = (Color.r <= 0.5);
+            ivec3 colorBytes = ivec3(Color.rgb * 255.0 + 0.5);
+            tcolor = (colorBytes.r & 127)*65536 + colorBytes.g*256 + colorBytes.b;
+            autoplay = colorBytes.r < 128;
         } else {
             //bits from colorbehavior
             vec3 accuracy = vec3(255./256.);
